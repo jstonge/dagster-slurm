@@ -3475,6 +3475,7 @@ exit "$_dagster_slurm_workload_exit"
         account = getattr(self.slurm.queue, "account", None)
         num_nodes = self.slurm.queue.num_nodes
         gpus_per_node = self.slurm.queue.gpus_per_node
+        constraint = getattr(self.slurm.queue, "constraint", None)
         mem_override = False
 
         # Override with extra_opts if provided
@@ -3491,6 +3492,7 @@ exit "$_dagster_slurm_workload_exit"
             qos = extra_opts.get("qos", qos)
             reservation = extra_opts.get("reservation", reservation)
             account = extra_opts.get("account", account)
+            constraint = extra_opts.get("constraint", constraint)
 
         def _normalize_optional(value: Optional[Any]) -> Optional[str]:
             if value is None:
@@ -3507,6 +3509,7 @@ exit "$_dagster_slurm_workload_exit"
         qos = _normalize_optional(qos)
         reservation = _normalize_optional(reservation)
         account = _normalize_optional(account)
+        constraint = _normalize_optional(constraint)
         if time_limit is None:
             raise ValueError("time_limit cannot be empty")
         signal_before_timeout = self._resolve_signal_before_timeout(extra_opts)
@@ -3548,6 +3551,9 @@ exit "$_dagster_slurm_workload_exit"
         # when combined with explicit --nodes requests.
         if gpus_per_node:
             sbatch_opts.append(f"--gres=gpu:{gpus_per_node}")
+
+        if constraint:
+            sbatch_opts.append(f"--constraint={constraint}")
 
         if qos:
             sbatch_opts.append(f"--qos={qos}")
