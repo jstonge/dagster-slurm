@@ -1262,7 +1262,6 @@ class SlurmPipesClient(PipesClient):
             message_reader=message_reader,
             poll_timeout=poll_timeout,
             op_context=op_context,
-            poll_timeout=self.poll_timeout,
         )
 
         return job_id
