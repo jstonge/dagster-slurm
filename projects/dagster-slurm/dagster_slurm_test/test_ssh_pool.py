@@ -349,6 +349,34 @@ def test_control_master_key_auth_commands_keep_noninteractive_opts(
         assert "Compression=yes" in cmd
 
 
+
+def test_a_pooled_command_is_bounded_and_a_hung_one_raises(monkeypatch, tmp_path):
+    """A command given no timeout still has one, so a silent remote end cannot hang the run."""
+
+    key_path = tmp_path / "id_test"
+    key_path.write_text("dummy-key")
+    os.chmod(key_path, 0o600)
+    ssh_resource = SSHConnectionResource(
+        host="example.com", user="testuser", key_path=str(key_path)
+    )
+    timeouts = []
+
+    def fake_run(cmd, *args, **kwargs):
+        if cmd[0] == "ssh" and "-M" not in cmd and "-O" not in cmd:
+            timeouts.append(kwargs.get("timeout"))
+            if "hang" in cmd[-1]:
+                raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout"))
+        return DummyResult(returncode=0, stdout="ok\n")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    pool = SSHConnectionPool(ssh_resource)
+    with pool:
+        assert pool.run("echo pooled") == "ok\n"
+        assert pool.run("echo short", timeout=15) == "ok\n"
+        with pytest.raises(RuntimeError, match="timed out after 300s"):
+            pool.run("hang")
+    assert timeouts == [ssh_pool_module.DEFAULT_RUN_TIMEOUT, 15, ssh_pool_module.DEFAULT_RUN_TIMEOUT]
+
 def test_write_file_preserves_single_quotes(monkeypatch):
     ssh_resource = SSHConnectionResource(
         host="example.com",

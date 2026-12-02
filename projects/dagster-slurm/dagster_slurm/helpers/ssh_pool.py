@@ -17,6 +17,12 @@ from .ssh_control import control_persist_value, control_socket_path
 if TYPE_CHECKING:
     from ..resources.ssh import SSHConnectionResource
 
+#: Seconds a command run over the pool may take when its caller gives no timeout. A command
+#: multiplexed through the ControlMaster has no keepalive of its own, so without a bound it waits
+#: as long as the remote end stays silent: after a Slurm TIMEOUT, each state poll, log read and
+#: cancel waited 50 to 90 minutes. Callers that run long pass their own timeout.
+DEFAULT_RUN_TIMEOUT = 300
+
 #: ControlMaster was expected to work and did not. Actionable, and serious.
 MULTIPLEXING_FAILED_MESSAGE = (
     "SSH MULTIPLEXING FAILED for {host}. Dagster is falling back to one-off SSH "
@@ -463,13 +469,13 @@ class SSHConnectionPool:
 
         Args:
             cmd: Shell command to execute
-            timeout: Command timeout in seconds
+            timeout: Command timeout in seconds; DEFAULT_RUN_TIMEOUT when None
 
         Returns:
             Command stdout
 
         Raises:
-            RuntimeError: If command fails or pool not started
+            RuntimeError: If command fails, times out, or pool not started
 
         """
         with self._lock:
@@ -530,37 +536,35 @@ class SSHConnectionPool:
                 " ".join(shlex.quote(part) for part in ssh_cmd),
             )
 
-            if self._master_started and not self._fallback_mode:
-                result = subprocess.run(
-                    ssh_cmd,
-                    capture_output=True,
-                    text=True,
-                    timeout=timeout,
-                )
-                returncode = result.returncode
-                stdout = result.stdout
-                stderr = result.stderr
-            else:
-                if self.config.uses_password_auth or (
+            effective_timeout = timeout if timeout is not None else DEFAULT_RUN_TIMEOUT
+            try:
+                if self._master_started and not self._fallback_mode:
+                    result = subprocess.run(
+                        ssh_cmd,
+                        capture_output=True,
+                        text=True,
+                        timeout=effective_timeout,
+                    )
+                elif self.config.uses_password_auth or (
                     self.config.jump_host and self.config.jump_host.uses_password_auth
                 ):
-                    effective_timeout = timeout if timeout is not None else 300
                     result = self._run_with_password(
                         ssh_cmd, self._collect_passwords(), timeout=effective_timeout
                     )
-                    returncode = result.returncode
-                    stdout = result.stdout
-                    stderr = result.stderr
                 else:
                     result = subprocess.run(
                         ssh_cmd,
                         capture_output=True,
                         text=True,
-                        timeout=timeout,
+                        timeout=effective_timeout,
                     )
-                    returncode = result.returncode
-                    stdout = result.stdout
-                    stderr = result.stderr
+            except subprocess.TimeoutExpired as exc:
+                raise RuntimeError(
+                    f"SSH command timed out after {effective_timeout}s: {cmd}"
+                ) from exc
+            returncode = result.returncode
+            stdout = result.stdout
+            stderr = result.stderr
 
             if returncode != 0:
                 raise RuntimeError(
